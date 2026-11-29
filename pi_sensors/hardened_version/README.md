@@ -112,15 +112,29 @@ sudo systemctl enable --now sensor-dashboard@pi.service
 sudo systemctl enable --now nginx
 ```
 
-For this service instance, the dashboard reads
-`results/pi/live/hardened_sensor_trial.csv`. Create that directory and run the
-logger with `--csv` pointing to the same file when you want the deployed
-dashboard to display a trial:
+After deploying a dashboard code update, restart the service so Gunicorn loads
+the new file:
 
 ```bash
-RESULTS_DIR="../results/pi/live"
-mkdir -p "$RESULTS_DIR"
-python3 combined_logger.py --csv "$RESULTS_DIR/hardened_sensor_trial.csv" \
+sudo systemctl restart sensor-dashboard@pi.service
+```
+
+The startup message `Dashboard source: combined CSV .../hardened_sensor_trial.csv`
+shows the configured selector path; it does not identify the numbered CSV
+actually selected. For instrumented trial data, check `trial.source_csv` in an
+authenticated `/api/data` response to see the file being served.
+
+For this service instance, the configured
+`results/pi/live/hardened_sensor_trial.csv` path signals the dashboard to read
+the highest-numbered `hard_combined_data<N>.csv` file in the checkout's
+`hardened_version` directory instead. The API reports the selected filename as
+`trial.source_csv` when the selected file uses the instrumented trial schema.
+Save a trial under that naming pattern in that directory for it to appear on
+the deployed dashboard. The service still creates the `results/pi/live`
+directory for this configured path:
+
+```bash
+python3 combined_logger.py --csv "hard_combined_data1.csv" \
   --interval 2 --duration-minutes 15
 ```
 

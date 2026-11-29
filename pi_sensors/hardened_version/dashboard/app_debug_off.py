@@ -440,11 +440,44 @@ def read_instrumented_trial(rows):
     return dht_readings, pir_events, trial
 
 
+def latest_numbered_trial_csv():
+    """Return the highest-numbered trial CSV in this checkout, if present."""
+    project_root = Path(__file__).resolve().parents[2]
+    directory = project_root / "hardened_version"
+    prefix = "hard_combined_data"
+    files = []
+
+    for path in directory.glob(f"{prefix}*.csv"):
+        number = path.stem[len(prefix):]
+        if number.isascii() and number.isdecimal() and path.is_file():
+            files.append((int(number), path.name, path))
+
+    return max(files, key=lambda item: (item[0], item[1]))[2] if files else None
+
+
 def read_combined_sensor_data():
-    """Read either the instrumented trial schema or the original CSV schema."""
-    rows = load_csv_rows(COMBINED_CSV_PATH)
+    """Read the selected CSV, using the latest numbered trial for the service."""
+    project_root = Path(__file__).resolve().parents[2]
+    service_path = (
+        project_root / "results" / "pi" / "live"
+        / "hardened_sensor_trial.csv"
+    )
+    selected = None
+
+    # The systemd service passes this live path; use it as a signal to discover
+    # the newest numbered trial in this checkout's hardened-version directory.
+    if Path(COMBINED_CSV_PATH) == service_path:
+        selected = latest_numbered_trial_csv()
+        rows = load_csv_rows(selected) if selected is not None else []
+    else:
+        rows = load_csv_rows(COMBINED_CSV_PATH)
+
     if any(row.get("event_type") for row in rows):
-        return read_instrumented_trial(rows)
+        readings, events, trial = read_instrumented_trial(rows)
+        if trial is not None and selected is not None:
+            # Report the actual input file alongside the selected trial data.
+            trial["source_csv"] = selected.name
+        return readings, events, trial
 
     dht_readings = []
     pir_events = []

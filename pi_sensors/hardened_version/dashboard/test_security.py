@@ -2,8 +2,10 @@ import base64
 import io
 import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -78,6 +80,38 @@ class DashboardSecurityTests(unittest.TestCase):
         password_hash = output.getvalue().strip()
         self.assertNotEqual(password_hash, password)
         self.assertTrue(check_password_hash(password_hash, password))
+
+    def test_service_uses_highest_numbered_trial_from_this_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            project_root = Path(temporary_directory) / "checkout" / "pi_sensors"
+            dashboard_dir = project_root / "hardened_version" / "dashboard"
+            dashboard_dir.mkdir(parents=True)
+            (project_root / "hardened_version" / "hard_combined_data2.csv").write_text(
+                "event_type,run_id,timestamp_utc,duration_seconds,elapsed_seconds,outcome\n"
+                "TRIAL_START,older,2026-01-01T00:00:00+00:00,900,0,\n",
+                encoding="utf-8",
+            )
+            newest_file = (
+                project_root / "hardened_version" / "hard_combined_data10.csv"
+            )
+            newest_file.write_text(
+                "event_type,run_id,timestamp_utc,duration_seconds,elapsed_seconds,outcome\n"
+                "TRIAL_START,newest,2026-01-01T00:00:00+00:00,900,0,\n",
+                encoding="utf-8",
+            )
+            service_path = (
+                project_root / "results" / "pi" / "live"
+                / "hardened_sensor_trial.csv"
+            )
+
+            with patch.object(
+                dashboard, "__file__", str(dashboard_dir / "app_debug_off.py")
+            ), patch.object(dashboard, "COMBINED_CSV_PATH", str(service_path)):
+                self.assertEqual(dashboard.latest_numbered_trial_csv(), newest_file)
+                _, _, trial = dashboard.read_combined_sensor_data()
+
+        self.assertEqual(trial["run_id"], "newest")
+        self.assertEqual(trial["source_csv"], "hard_combined_data10.csv")
 
     def test_five_failures_lock_out_only_that_client(self):
         bad_credentials = self.auth_header("dashboard-user", "wrong-password")
