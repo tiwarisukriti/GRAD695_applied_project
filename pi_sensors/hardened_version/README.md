@@ -67,6 +67,38 @@ the plaintext is not saved by the application.
 The default server URL is `http://127.0.0.1:5001`; the browser prompts for
 credentials. This loopback mode is useful for local checks on the Pi.
 
+The systemd service's `EnvironmentFile` is not inherited by a dashboard you
+start manually from a shell. For a separate local test on port 5000, set
+credentials in that shell before launching it. This generates a new password
+for the manual process; it does not change the running systemd service:
+
+```bash
+read -r -p "Dashboard username: " DASHBOARD_USERNAME
+export DASHBOARD_USERNAME
+DASHBOARD_PASSWORD_HASH="$(python3 app_debug_off.py --generate-password-hash)"
+export DASHBOARD_PASSWORD_HASH
+python3 app_debug_off.py --combined-csv ../hard_combined_data1.csv --port 5000
+```
+
+If the browser is on another computer, open the SSH tunnel from that computer,
+not from the Pi where the dashboard is running. Replace `pi-host` with the Pi's
+hostname or IP address (without angle brackets), then browse to
+`http://127.0.0.1:5000` on the computer:
+
+```bash
+ssh -N -L 5000:127.0.0.1:5000 sukriti@pi-host
+```
+
+The client must authenticate with an SSH key authorized for that Pi account.
+If you already connected to the Pi through VS Code Remote SSH, you can instead
+open the **Ports** view, choose **Forward a Port**, and enter `5000`. A
+`Permission denied (publickey)` error means the SSH connection was rejected
+and no tunnel was created; use the key configured for the Pi connection rather
+than enabling SSH password authentication or exposing dashboard port 5000.
+On Windows, `id_ed25519` is only an example filename: check
+`%USERPROFILE%\.ssh` and your SSH config for the actual `IdentityFile` path.
+Never share or copy the private key contents.
+
 ## Deploy behind Nginx with HTTPS
 
 The deployment examples in `deploy/` keep Gunicorn on loopback and terminate
