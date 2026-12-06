@@ -52,11 +52,22 @@ In another terminal, launch the matching dashboard:
 ```bash
 cd ~/GRAD695_applied_project/pi_sensors/hardened_version/dashboard
 source ~/sensor-env/bin/activate
+```
+
+Configure dashboard credentials once. The script uses the active environment
+or the existing `~/sensor-env`; it does not create a virtual environment. It
+saves only the password hash in a private file and configures Bash to load the
+credentials on future interactive SSH logins:
+
+```bash
+bash ../deploy/setup-dashboard-credentials.sh
+source ~/.bashrc
+```
+
+Then start the dashboard:
+
+```bash
 RESULTS_DIR="../../results/pi/$(date -u +%F)"
-read -r -p "Dashboard username: " DASHBOARD_USERNAME
-export DASHBOARD_USERNAME
-DASHBOARD_PASSWORD_HASH="$(python3 app_debug_off.py --generate-password-hash)"
-export DASHBOARD_PASSWORD_HASH
 python3 app_debug_off.py --combined-csv "$RESULTS_DIR/hardened_sensor_trial.csv"
 ```
 
@@ -68,15 +79,10 @@ The default server URL is `http://127.0.0.1:5001`; the browser prompts for
 credentials. This loopback mode is useful for local checks on the Pi.
 
 The systemd service's `EnvironmentFile` is not inherited by a dashboard you
-start manually from a shell. For a separate local test on port 5000, set
-credentials in that shell before launching it. This generates a new password
-for the manual process; it does not change the running systemd service:
+start manually from a shell. The setup script above loads the saved credentials
+for interactive SSH sessions. For a separate local test on port 5000, use:
 
 ```bash
-read -r -p "Dashboard username: " DASHBOARD_USERNAME
-export DASHBOARD_USERNAME
-DASHBOARD_PASSWORD_HASH="$(python3 app_debug_off.py --generate-password-hash)"
-export DASHBOARD_PASSWORD_HASH
 python3 app_debug_off.py --combined-csv ../hard_combined_data1.csv --port 5000
 ```
 
