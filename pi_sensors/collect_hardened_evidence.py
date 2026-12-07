@@ -246,6 +246,13 @@ except OSError:
     pass
 nginx_facts = {
     "enabled_site_files": nginx_site_names,
+    "http_80_redirect": (
+        bool(re.search(r"(?m)^\s*listen\s+(?:\[::\]:)?80\s*;", nginx_text))
+        and bool(re.search(
+            r"(?m)^\s*return\s+301\s+https://\$host\$request_uri\s*;",
+            nginx_text,
+        ))
+    ),
     "https_443_listener": bool(re.search(
         r"(?m)^\s*listen\s+(?:\[::\]:)?443\s+ssl\b", nginx_text)),
     "proxy_to_loopback_gunicorn": bool(re.search(
@@ -901,7 +908,11 @@ def normalize_source_cidr(value):
 
 def validate_ufw_policy(status_output, rules_output, expected_source):
     expected_source = normalize_source_cidr(expected_source)
-    expected = {("22/tcp", expected_source), ("443/tcp", expected_source)}
+    expected = {
+        ("22/tcp", expected_source),
+        ("80/tcp", expected_source),
+        ("443/tcp", expected_source),
+    }
     observed = set()
     unparsed_permitting_rules = []
     observed_permitting_rules = []
@@ -962,7 +973,11 @@ def validate_ufw_policy(status_output, rules_output, expected_source):
         ),
         "unparsed_permitting_rules": unparsed_permitting_rules,
         "reason": "" if compliant else
-            "Expected exactly TCP/22 and TCP/443 from the entered CIDR, with an active firewall and default-deny incoming policy.",
+            (
+                "Expected exactly TCP/22, TCP/80, and TCP/443 from the "
+                "entered CIDR, with an active firewall and default-deny "
+                "incoming policy."
+            ),
     }
 
 
@@ -988,6 +1003,7 @@ def add_deployed_service_checks(checks, inventory):
         dashboard_service.get("status") == "COMPLETED"
         and dashboard_service.get("output", "").strip() == "active"
     )
+    http_redirect_listener = False
     https_listener = False
     listeners_collected = False
     for key in ("listeners_unprivileged", "listeners_elevated"):
@@ -995,12 +1011,19 @@ def add_deployed_service_checks(checks, inventory):
             listeners_collected = True
     for line in listeners.splitlines():
         fields = line.split()
-        if len(fields) < 5 or not fields[4].endswith(":443"):
+        if len(fields) < 5:
             continue
         listener_host = fields[4].rsplit(":", 1)[0].strip("[]")
-        if listener_host not in ("127.0.0.1", "::1"):
+        if (
+            fields[4].endswith(":80")
+            and listener_host not in ("127.0.0.1", "::1")
+        ):
+            http_redirect_listener = True
+        if (
+            fields[4].endswith(":443")
+            and listener_host not in ("127.0.0.1", "::1")
+        ):
             https_listener = True
-            break
     loopback_gunicorn = bool(re.search(r"127\.0\.0\.1:5001\b", listeners))
     wildcard_gunicorn = bool(re.search(
         r"(?:\*|0\.0\.0\.0|\[::\]|::):5001\b", listeners))
@@ -1017,13 +1040,14 @@ def add_deployed_service_checks(checks, inventory):
         "This read-only check does not install or start Nginx.",
     )
     expected_proxy = (
-        nginx_facts.get("https_443_listener")
+        nginx_facts.get("http_80_redirect")
+        and nginx_facts.get("https_443_listener")
         and nginx_facts.get("proxy_to_loopback_gunicorn")
         and nginx_facts.get("forwarded_client_ip_overwritten")
     )
     add_check(
         checks, "Deployed Nginx reverse-proxy configuration", "Raspberry Pi",
-        "HTTPS on 443, proxy to 127.0.0.1:5001, overwrite forwarded client IP",
+        "HTTP on 80 redirects to HTTPS; HTTPS on 443 proxies to loopback Gunicorn and overwrites forwarded client IP",
         json.dumps(nginx_facts),
         "PASS" if expected_proxy else
         "FAIL" if nginx_facts.get("enabled_site_files") else "NOT RUN",
@@ -1044,13 +1068,19 @@ def add_deployed_service_checks(checks, inventory):
         "The collector checks the documented service template name and does not start it.",
     )
     listeners_status = (
-        "PASS" if https_listener and loopback_gunicorn and not wildcard_gunicorn
+        "PASS" if (
+            http_redirect_listener
+            and https_listener
+            and loopback_gunicorn
+            and not wildcard_gunicorn
+        )
         else "FAIL" if listeners_collected else "NOT RUN"
     )
     add_check(
         checks, "Deployed listener exposure", "Raspberry Pi",
-        "HTTPS listens on port 443; Gunicorn listens only on 127.0.0.1:5001",
+        "HTTP redirect listens on port 80; HTTPS listens on 443; Gunicorn listens only on 127.0.0.1:5001",
         json.dumps({
+            "http_80_redirect_listener": http_redirect_listener,
             "https_443_listener": https_listener,
             "gunicorn_loopback_listener": loopback_gunicorn,
             "gunicorn_wildcard_listener": wildcard_gunicorn,
@@ -2363,7 +2393,7 @@ def main():
         except ValueError:
             raise ValueError("SSH port must be between 1 and 65535.")
         expected_firewall_source = read_line(
-            "Expected Pi-visible source IP/CIDR allowed for TCP/22 and TCP/443 (blank skips UFW policy comparison)"
+            "Expected Pi-visible source IP/CIDR allowed for TCP/22, TCP/80, and TCP/443 (blank skips UFW policy comparison)"
         )
         if expected_firewall_source:
             expected_firewall_source = normalize_source_cidr(
@@ -2617,7 +2647,7 @@ def main():
                     )
                 write_json(work / "pi" / "ufw_policy_comparison.json", policy)
                 add_check(checks, "UFW policy validation", "Raspberry Pi",
-                          "Default-deny incoming; only TCP/22 and TCP/443 allowed from the entered CIDR",
+                          "Default-deny incoming; only TCP/22, TCP/80, and TCP/443 allowed from the entered CIDR",
                           json.dumps(policy), policy_status,
                           tool="ufw status verbose + numbered",
                           reason=policy_reason)

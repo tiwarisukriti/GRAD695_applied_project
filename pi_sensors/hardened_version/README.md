@@ -108,9 +108,12 @@ Never share or copy the private key contents.
 ## Deploy behind Nginx with HTTPS
 
 The deployment examples in `deploy/` keep Gunicorn on loopback and terminate
-TLS at Nginx on port 443. Use a certificate trusted by the client and whose
-subject alternative name matches the hostname or IP address used to reach the
-Pi. Do not expose Gunicorn directly.
+TLS at Nginx on port 443. HTTP requests on port 80 are redirected to the same
+host and path over HTTPS. Allow inbound TCP/80 through the firewall if clients
+need to receive this redirect; otherwise, HTTP requests will be blocked before
+reaching Nginx. Use a certificate trusted by the client and whose subject
+alternative name matches the hostname or IP address used to reach the Pi. Do
+not expose Gunicorn directly.
 
 Install Nginx, disable its packaged default site, and install the supplied
 reverse-proxy configuration after placing the certificate and private key at
@@ -125,6 +128,13 @@ sudo unlink /etc/nginx/sites-enabled/default
 sudo install -m 0644 deploy/nginx-dashboard.conf /etc/nginx/sites-available/sensor-dashboard
 sudo ln -sfn /etc/nginx/sites-available/sensor-dashboard /etc/nginx/sites-enabled/sensor-dashboard
 sudo nginx -t
+```
+
+For an already-running Nginx deployment, reload the installed configuration
+after copying an update:
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 The configuration expects `/etc/ssl/certs/pi-dashboard.crt` and
@@ -149,6 +159,10 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now sensor-dashboard@pi.service
 sudo systemctl enable --now nginx
 ```
+
+Check the redirect with `curl -I http://raspberrypi5/` (replace the hostname
+with one that resolves to the Pi); expect a `301` response with an HTTPS
+`Location` header. Verify the HTTPS certificate before entering credentials.
 
 After deploying a dashboard code update, restart the service so Gunicorn loads
 the new file:
@@ -184,13 +198,13 @@ listener beyond loopback.
 
 Do not apply firewall changes until you have verified which client source
 address the Pi sees and have a recovery path for SSH. The intended inbound
-policy is default-deny with TCP/22 and TCP/443 allowed only from the authorized
-client source. The collector can compare observed UFW rules with a Pi-visible
-source CIDR that you enter; it never changes firewall settings. Nmap results
-from the authorized test client are still needed to verify actual exposure.
-The comparison counts inbound `LIMIT` rules as permitting traffic; manually
-review the complete UFW output and hardened Nmap results even if it reports
-`PASS`.
+policy is default-deny with TCP/22, TCP/80, and TCP/443 allowed only from the
+authorized client source. Port 80 serves only the HTTPS redirect. The collector
+can compare observed UFW rules with a Pi-visible source CIDR that you enter; it
+never changes firewall settings. Nmap results from the authorized test client
+are still needed to verify actual exposure. The comparison counts inbound
+`LIMIT` rules as permitting traffic; manually review the complete UFW output
+and hardened Nmap results even if it reports `PASS`.
 
 The direct-TLS command below is an optional standalone test mode, not the
 Nginx deployment:

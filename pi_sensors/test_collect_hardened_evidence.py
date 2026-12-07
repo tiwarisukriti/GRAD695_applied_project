@@ -18,12 +18,31 @@ class UfwPolicyTests(unittest.TestCase):
             "To                         Action      From\n"
             "--                         ------      ----\n"
             "[ 1] 22/tcp                 ALLOW IN    192.0.2.10\n"
-            "[ 2] 443/tcp                ALLOW IN    192.0.2.10\n"
+            "[ 2] 80/tcp                 ALLOW IN    192.0.2.10\n"
+            "[ 3] 443/tcp                ALLOW IN    192.0.2.10\n"
         )
 
         result = validate_ufw_policy(status, rules, "192.0.2.10/32")
 
         self.assertTrue(result["compliant"])
+
+    def test_requires_http_port_for_redirect(self):
+        status = (
+            "Status: active\n"
+            "Default: deny (incoming), allow (outgoing), disabled (routed)\n"
+        )
+        rules = (
+            "[ 1] 22/tcp ALLOW IN 192.0.2.10\n"
+            "[ 2] 443/tcp ALLOW IN 192.0.2.10\n"
+        )
+
+        result = validate_ufw_policy(status, rules, "192.0.2.10")
+
+        self.assertFalse(result["compliant"])
+        self.assertIn(
+            "80/tcp from 192.0.2.10/32",
+            result["expected_allow_rules"],
+        )
 
     def test_rejects_an_additional_open_port_or_broad_source(self):
         status = (
@@ -32,8 +51,9 @@ class UfwPolicyTests(unittest.TestCase):
         )
         rules = (
             "[ 1] 22/tcp ALLOW IN 192.0.2.10\n"
-            "[ 2] 443/tcp ALLOW IN 192.0.2.10\n"
-            "[ 3] 5001/tcp ALLOW IN Anywhere\n"
+            "[ 2] 80/tcp ALLOW IN 192.0.2.10\n"
+            "[ 3] 443/tcp ALLOW IN 192.0.2.10\n"
+            "[ 4] 5001/tcp ALLOW IN Anywhere\n"
         )
 
         result = validate_ufw_policy(status, rules, "192.0.2.10")
@@ -47,8 +67,9 @@ class UfwPolicyTests(unittest.TestCase):
         )
         rules = (
             "[ 1] 22/tcp ALLOW IN 192.0.2.10\n"
-            "[ 2] 443/tcp ALLOW IN 192.0.2.10\n"
-            "[ 3] 5001/tcp LIMIT IN Anywhere\n"
+            "[ 2] 80/tcp ALLOW IN 192.0.2.10\n"
+            "[ 3] 443/tcp ALLOW IN 192.0.2.10\n"
+            "[ 4] 5001/tcp LIMIT IN Anywhere\n"
         )
 
         result = validate_ufw_policy(status, rules, "192.0.2.10/32")
@@ -67,7 +88,8 @@ class UfwPolicyTests(unittest.TestCase):
     def test_requires_active_firewall_and_default_deny(self):
         rules = (
             "[ 1] 22/tcp ALLOW IN 192.0.2.10\n"
-            "[ 2] 443/tcp ALLOW IN 192.0.2.10\n"
+            "[ 2] 80/tcp ALLOW IN 192.0.2.10\n"
+            "[ 3] 443/tcp ALLOW IN 192.0.2.10\n"
         )
 
         result = validate_ufw_policy(
@@ -86,6 +108,7 @@ class UfwPolicyTests(unittest.TestCase):
     def test_deployed_listener_check_requires_public_443_and_loopback_gunicorn(self):
         listeners = (
             "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n"
+            "tcp LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\n"
             "tcp LISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n"
             "tcp LISTEN 0 128 127.0.0.1:5001 0.0.0.0:*\n"
         )
@@ -101,6 +124,7 @@ class UfwPolicyTests(unittest.TestCase):
             },
             "nginx_facts": {
                 "https_443_listener": True,
+                "http_80_redirect": True,
                 "proxy_to_loopback_gunicorn": True,
                 "forwarded_client_ip_overwritten": True,
                 "enabled_site_files": ["sensor-dashboard"],
@@ -124,6 +148,7 @@ class UfwPolicyTests(unittest.TestCase):
                 "listeners_unprivileged": {
                     "status": "COMPLETED",
                     "output": (
+                        "tcp LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\n"
                         "tcp LISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n"
                         "tcp LISTEN 0 128 0.0.0.0:5001 0.0.0.0:*\n"
                     ),
