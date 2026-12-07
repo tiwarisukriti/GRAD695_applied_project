@@ -41,6 +41,7 @@ import csv
 import getpass
 import hmac
 import ipaddress
+import logging
 import math
 import os
 import threading
@@ -56,6 +57,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 # Create the web application; templates/index.html is loaded by Flask.
 app = Flask(__name__)
+app.logger.setLevel(logging.INFO)
 _original_wsgi_app = app.wsgi_app
 
 
@@ -193,10 +195,14 @@ def require_dashboard_authentication():
             content_type="text/plain; charset=utf-8",
         )
 
-    result, retry_after = _authenticate_request(
-        request.authorization, request.remote_addr or "unknown"
-    )
+    client_ip = request.remote_addr or "unknown"
+    result, retry_after = _authenticate_request(request.authorization, client_ip)
     if result == "locked":
+        app.logger.warning(
+            "dashboard_authentication outcome=locked client_ip=%s endpoint=%s",
+            client_ip,
+            request.endpoint,
+        )
         return Response(
             "Too many failed login attempts. Try again later.\n",
             status=429,
@@ -204,12 +210,22 @@ def require_dashboard_authentication():
             content_type="text/plain; charset=utf-8",
         )
     if result != "authenticated":
+        app.logger.warning(
+            "dashboard_authentication outcome=failure client_ip=%s endpoint=%s",
+            client_ip,
+            request.endpoint,
+        )
         return Response(
             "Authentication required.\n",
             status=401,
             headers={"WWW-Authenticate": 'Basic realm="Sensor Dashboard"'},
             content_type="text/plain; charset=utf-8",
         )
+    app.logger.info(
+        "dashboard_authentication outcome=success client_ip=%s endpoint=%s",
+        client_ip,
+        request.endpoint,
+    )
     return None
 
 

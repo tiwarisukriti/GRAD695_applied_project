@@ -906,6 +906,26 @@ def normalize_source_cidr(value):
         raise ValueError("Expected source must be a valid IP address or CIDR.") from exc
 
 
+def validate_fail2ban_threshold(maxretry_output, findtime_output):
+    def parse_seconds_or_count(value, allow_seconds=False):
+        if value is None:
+            return None
+        pattern = r"\s*(\d+)\s*(?:seconds?|s)?\s*"
+        if not allow_seconds:
+            pattern = r"\s*(\d+)\s*"
+        match = re.fullmatch(pattern, str(value), re.IGNORECASE)
+        return int(match.group(1)) if match else None
+
+    maxretry = parse_seconds_or_count(maxretry_output)
+    findtime = parse_seconds_or_count(findtime_output, allow_seconds=True)
+    compliant = maxretry == 5 and findtime is not None and 0 < findtime <= 600
+    return {
+        "compliant": compliant,
+        "maxretry": maxretry,
+        "findtime_seconds": findtime,
+    }
+
+
 def validate_ufw_policy(status_output, rules_output, expected_source):
     expected_source = normalize_source_cidr(expected_source)
     expected = {
@@ -2674,6 +2694,35 @@ def main():
                                   if completed else
                                   "One or more commands were unavailable or lacked permission."
                               ))
+
+                maxretry_result = f2b_commands.get(
+                    "fail2ban_{}_maxretry".format(ssh_jail), {}
+                )
+                findtime_result = f2b_commands.get(
+                    "fail2ban_{}_findtime".format(ssh_jail), {}
+                )
+                threshold_available = (
+                    maxretry_result.get("status") == "COMPLETED"
+                    and findtime_result.get("status") == "COMPLETED"
+                )
+                threshold = validate_fail2ban_threshold(
+                    maxretry_result.get("output"),
+                    findtime_result.get("output"),
+                )
+                add_check(
+                    checks,
+                    "Fail2ban SSH threshold requirement",
+                    "Raspberry Pi",
+                    "maxretry=5 and findtime <=600 seconds",
+                    json.dumps(threshold),
+                    "PASS" if threshold_available and threshold["compliant"]
+                    else "FAIL" if threshold_available else "NOT RUN",
+                    tool="fail2ban-client",
+                    version="Pi-installed version",
+                    exit_code=0 if threshold_available else None,
+                    reason="" if threshold["compliant"] else
+                    "Configure exactly five failed attempts within a window no longer than ten minutes.",
+                )
 
                 ban_result = inv.get("commands", {}).get(
                     "fail2ban_{}_bantime".format(ssh_jail), {})

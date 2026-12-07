@@ -3,6 +3,7 @@ import unittest
 from pi_sensors.collect_hardened_evidence import (
     add_deployed_service_checks,
     normalize_source_cidr,
+    validate_fail2ban_threshold,
     validate_ufw_policy,
 )
 
@@ -104,6 +105,25 @@ class UfwPolicyTests(unittest.TestCase):
         self.assertEqual(normalize_source_cidr("192.0.2.10"), "192.0.2.10/32")
         with self.assertRaises(ValueError):
             normalize_source_cidr("not-an-address")
+
+    def test_fail2ban_threshold_matches_five_attempts_within_ten_minutes(self):
+        self.assertEqual(
+            validate_fail2ban_threshold("5", "600"),
+            {
+                "compliant": True,
+                "maxretry": 5,
+                "findtime_seconds": 600,
+            },
+        )
+        self.assertFalse(
+            validate_fail2ban_threshold("6", "600")["compliant"]
+        )
+        self.assertFalse(
+            validate_fail2ban_threshold("5", "601")["compliant"]
+        )
+        self.assertFalse(
+            validate_fail2ban_threshold("unknown", "600")["compliant"]
+        )
 
     def test_deployed_listener_check_requires_public_443_and_loopback_gunicorn(self):
         listeners = (

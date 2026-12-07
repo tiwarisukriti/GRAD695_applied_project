@@ -6,9 +6,9 @@ Flask debug mode, uses a Gunicorn WSGI server, verifies a Werkzeug-hashed
 password, and binds to loopback by default. Five failed logins from one
 address within five minutes trigger a 15-minute lockout. Any non-loopback bind
 requires a TLS certificate and private key. The lockout is process-local and
-resets on restart; this project does not configure firewall rules, SSH
-protections, or intrusion monitoring. Verify those controls separately on the
-Raspberry Pi.
+resets on restart. The deploy folder includes a Fail2ban SSH jail template,
+but firewall and SSH settings still require deliberate configuration and
+verification on the Raspberry Pi.
 
 For shared hardware setup and evidence context, see the [project README](../../README.md).
 The date-wise sensor and security evidence archive is documented in
@@ -196,6 +196,37 @@ remain bound to `127.0.0.1:5001`. This lets the application's per-client
 lockout distinguish remote clients. It is not safe to expose the Gunicorn
 listener beyond loopback.
 
+### Enable Fail2ban for SSH
+
+The supplied jail protects SSH authentication; it is separate from the
+dashboard's application-level login lockout. It bans a source after five
+failures in ten minutes for 15 minutes. Install the jail and enable the
+existing Fail2ban package on the Pi:
+
+```bash
+sudo apt install -y fail2ban
+sudo install -D -m 0644 deploy/sensor-sshd.local /etc/fail2ban/jail.d/sensor-sshd.local
+sudo systemctl enable --now fail2ban
+sudo systemctl restart fail2ban
+sudo fail2ban-client status sshd
+sudo fail2ban-client get sshd maxretry
+sudo fail2ban-client get sshd findtime
+sudo fail2ban-client get sshd bantime
+```
+
+Only test bans from a separate authorized client when a recovery route is
+available; do not generate failed SSH attempts from your only admin connection.
+After a controlled test, inspect `sudo journalctl -u fail2ban` and restore the
+test source if it was banned:
+
+```bash
+sudo fail2ban-client set sshd unbanip TEST_CLIENT_IP
+```
+
+Replace `TEST_CLIENT_IP` with the address used for the authorized test. The
+collector records the effective jail settings but does not generate failed
+logins or verify a ban/recovery test.
+
 Do not apply firewall changes until you have verified which client source
 address the Pi sees and have a recovery path for SSH. The intended inbound
 policy is default-deny with TCP/22, TCP/80, and TCP/443 allowed only from the
@@ -224,7 +255,13 @@ requests from that address receive HTTP 429 with `Retry-After` for 15 minutes.
 Without `DASHBOARD_TRUST_PROXY=nginx`, the address comes from the direct
 connection and forwarded IP headers are ignored. The single-worker Gunicorn
 configuration keeps lockout state consistent, but that state is in memory and
-resets when the process restarts. Do not commit credentials or private keys.
+resets when the process restarts. Authentication outcomes (`success`,
+`failure`, or `locked`) are logged with the client IP and endpoint, but never
+the username, password, or authorization header. Because HTTP Basic
+authentication is checked on every request, successful API polling also
+produces log entries. For the systemd deployment, review them with
+`sudo journalctl -u "sensor-dashboard@${USER}.service"`. Do not commit
+credentials or private keys.
 For the Nginx deployment, open `https://<pi-name-or-ip>/` and verify the
 certificate.
 

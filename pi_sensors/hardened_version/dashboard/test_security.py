@@ -67,6 +67,39 @@ class DashboardSecurityTests(unittest.TestCase):
             "frame-ancestors 'none'",
         )
 
+    def test_api_is_protected_and_remains_available_with_valid_credentials(self):
+        unauthenticated = self.client.get(
+            "/api/data",
+            environ_overrides={"REMOTE_ADDR": "192.0.2.13"},
+        )
+        self.assertEqual(unauthenticated.status_code, 401)
+
+        with patch.object(dashboard, "load_sensor_data", return_value=([], [], None)):
+            authenticated = self.client.get(
+                "/api/data",
+                headers=self.auth_header("dashboard-user", "long-test-password"),
+                environ_overrides={"REMOTE_ADDR": "192.0.2.14"},
+            )
+
+        self.assertEqual(authenticated.status_code, 200)
+
+    def test_authentication_outcomes_are_logged_without_credentials(self):
+        bad_credentials = self.auth_header("dashboard-user", "wrong-password")
+        good_credentials = self.auth_header(
+            "dashboard-user", "long-test-password"
+        )
+
+        with self.assertLogs(dashboard.app.logger, level="INFO") as captured:
+            self.get_dashboard("192.0.2.15", bad_credentials)
+            self.get_dashboard("192.0.2.16", good_credentials)
+
+        output = "\n".join(captured.output)
+        self.assertIn("outcome=failure", output)
+        self.assertIn("outcome=success", output)
+        self.assertNotIn("wrong-password", output)
+        self.assertNotIn("long-test-password", output)
+        self.assertNotIn("dashboard-user", output)
+
     def test_password_hash_command_never_prints_the_plaintext(self):
         password = "long-test-password"
         output = io.StringIO()
