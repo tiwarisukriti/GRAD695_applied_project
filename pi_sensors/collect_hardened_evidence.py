@@ -926,6 +926,19 @@ def validate_fail2ban_threshold(maxretry_output, findtime_output):
     }
 
 
+def validate_fail2ban_bantime(bantime_output):
+    match = re.fullmatch(
+        r"\s*(\d+)\s*(?:seconds?|s)?\s*",
+        str(bantime_output),
+        re.IGNORECASE,
+    )
+    bantime = int(match.group(1)) if match else None
+    return {
+        "compliant": bantime == 600,
+        "bantime_seconds": bantime,
+    }
+
+
 def validate_ufw_policy(status_output, rules_output, expected_source):
     expected_source = normalize_source_cidr(expected_source)
     expected = {
@@ -2726,27 +2739,26 @@ def main():
 
                 ban_result = inv.get("commands", {}).get(
                     "fail2ban_{}_bantime".format(ssh_jail), {})
-                ban_match = re.search(r"-?\d+", ban_result.get("output", ""))
-                if ban_result.get("status") != "COMPLETED" or not ban_match:
+                ban = validate_fail2ban_bantime(ban_result.get("output"))
+                if ban_result.get("status") != "COMPLETED" or \
+                        ban["bantime_seconds"] is None:
                     add_check(checks, "Fail2ban SSH ban duration requirement",
-                              "Raspberry Pi", "SSH bantime >= 900 seconds",
+                              "Raspberry Pi", "SSH bantime = 600 seconds",
                               ban_result.get("output", "NOT RUN"),
                               "NOT RUN", tool="fail2ban-client",
                               version="Pi-installed version",
                               exit_code=ban_result.get("exit_code"),
                               reason="Could not read the active sshd jail bantime.")
                 else:
-                    ban_seconds = int(ban_match.group(0))
-                    meets_requirement = ban_seconds >= 900
                     add_check(checks, "Fail2ban SSH ban duration requirement",
-                              "Raspberry Pi", "SSH bantime >= 900 seconds",
-                              "{} seconds".format(ban_seconds),
-                              "PASS" if meets_requirement else "FAIL",
+                              "Raspberry Pi", "SSH bantime = 600 seconds",
+                              "{} seconds".format(ban["bantime_seconds"]),
+                              "PASS" if ban["compliant"] else "FAIL",
                               tool="fail2ban-client",
                               version="Pi-installed version",
                               exit_code=0,
-                              reason="" if meets_requirement else
-                              "The earlier project requirement calls for at least 15 minutes.")
+                              reason="" if ban["compliant"] else
+                              "Configure the SSH ban duration to exactly ten minutes.")
                 add_check(checks, "Optional SSH ban and recovery test",
                           "WSL test source -> Pi SSH",
                           "Explicitly authorized separate test source and recovery path",
@@ -3316,7 +3328,7 @@ def main():
                 ("UFW active status", "Verify UFW reports active"),
                 ("UFW policy validation", "Compare rules with an approved allowlist"),
                 ("Fail2ban SSH jail", "Record active SSH jail and effective settings"),
-                ("Fail2ban SSH ban duration requirement", "Compare SSH bantime with >=900 seconds"),
+                ("Fail2ban SSH ban duration requirement", "Verify SSH bantime is exactly 600 seconds"),
                 ("Optional SSH ban and recovery test", "Use a separate authorized source/recovery path"),
                 ("Timestamped SSH/Fail2ban log excerpts", "Collect relevant timestamped Pi logs"),
             ]:

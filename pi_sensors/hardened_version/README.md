@@ -200,7 +200,7 @@ listener beyond loopback.
 
 The supplied jail protects SSH authentication; it is separate from the
 dashboard's application-level login lockout. It bans a source after five
-failures in ten minutes for 15 minutes. Install the jail and enable the
+failures in ten minutes for ten minutes. Install the jail and enable the
 existing Fail2ban package on the Pi:
 
 ```bash
